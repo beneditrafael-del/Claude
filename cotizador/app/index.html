@@ -271,7 +271,7 @@ details.card > .in { padding: 0 16px 16px; display: flex; flex-direction: column
   const fmt = x => (x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const f3 = x => (x || 0).toLocaleString('es-AR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
   const KEY = 'gh-cotizador-v2';
-  const PARAM_LABELS = { margen: 'Margen tarifa %', mermaLineal: 'Merma artículos por metro (×)', montajeMl: 'Montaje USD por metro de perímetro', recargoHerrajeGU: 'Recargo herraje GU (×)', iva: 'IVA %' };
+  const PARAM_LABELS = { recargoUnica: 'Recargo una sola ventana %', margen: 'Margen tarifa %', mermaLineal: 'Merma artículos por metro (×)', montajeMl: 'Montaje USD por metro de perímetro', recargoHerrajeGU: 'Recargo herraje GU (×)', iva: 'IVA %' };
   const sec = (tipo, hojas, extra) => Object.assign({ tipo, hojas, mano: 'der', mosq: false, osc: [] }, extra || {});
   const ejemplo = () => ({
     cliente: { nombre: 'Ejemplo · ventanas de prueba Hetmo', dir: '', fecha: new Date().toISOString().slice(0, 10) },
@@ -287,7 +287,9 @@ details.card > .in { padding: 0 16px 16px; display: flex; flex-direction: column
   let S;
   try { S = JSON.parse(localStorage.getItem(KEY)) || ejemplo() } catch { S = ejemplo() }
   S.items = (S.items || []).map(M.migrar);
-  const P = () => Object.assign({}, M.PARAMETROS_BASE, S.params);
+  const P = () => { const p = Object.assign({}, M.PARAMETROS_BASE, S.params); p.factor = M.factorPresupuesto(S.items, p); return p };
+  // Para la vista previa: el presupuesto como quedaría con la abertura del formulario agregada (o editada).
+  const Pprev = it => { const p = Object.assign({}, M.PARAMETROS_BASE, S.params); p.factor = M.factorPresupuesto(editId ? S.items.map(i => i.id === editId ? it : i) : S.items.concat([it]), p); return p };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch {} };
   let editId = null;
   // Estado del formulario: composición en secciones
@@ -444,7 +446,7 @@ details.card > .in { padding: 0 16px 16px; display: flex; flex-direction: column
   function preview() {
     const it = itemForm();
     dibujar(it);
-    const p = M.precio(it, P());
+    const p = M.precio(it, Pprev(it));
     const rows = [['Carpintería', p.carpinteria], ['Vidrios', p.vidrios]];
     if (P().incluirMontaje) rows.push(['Montaje', p.montaje]);
     if (p.mosq) rows.push(['Mosquitero', p.mosq]);
@@ -482,6 +484,7 @@ details.card > .in { padding: 0 16px 16px; display: flex; flex-direction: column
       <span><strong>${conIva ? 'Neto antes de IVA' : 'Total sin IVA'}</strong></span><span class="num"><strong>USD ${fmt(g.total)}</strong></span>
       ${conIva ? `<span>IVA ${PP.iva}%</span><span class="num">USD ${fmt(g.iva)}</span><span><strong>Total con IVA</strong></span><span class="num"><strong>USD ${fmt(g.totalFinal)}</strong></span>` : ''}`;
     $('t-tot').innerHTML = (T.hayCon ? bloque(T.haySin ? 'Con IVA' : 'Presupuesto', T.grupos.con, true) : '') + (T.haySin ? bloque('Sin IVA', T.grupos.sin, false) : '') + `
+      ${PP.factor > 1 ? `<span class="muted">Incluye ${PP.recargoUnica}% por presupuesto de una sola ventana</span><span></span>` : ''}
       <span class="sep"></span>
       <span class="big">A pagar</span><span class="num big">USD ${fmt(T.totalPagar)}</span>
       <span class="muted">Carpintería</span><span class="num muted">USD ${fmt(T.carpinteria)}</span>
@@ -659,7 +662,7 @@ details.card > .in { padding: 0 16px 16px; display: flex; flex-direction: column
   async function generarPDF(pres, interno) {
     if (!window.jspdf) { toast('No se pudo cargar el generador de PDF (necesita internet la primera vez)'); return }
     const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
-    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params), T = M.totales(pres.items, PP);
+    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params); PP.factor = M.factorPresupuesto(pres.items, PP); const T = M.totales(pres.items, PP);
     const W = 210, mL = 16, mR = 16, ancho = W - mL - mR; let y = 16;
     const txt = s => String(s).replace(/−/g, '-').replace(/[–—]/g, '-');
     const salto = h => { if (y + h > 282) { doc.addPage(); y = 16 } };
@@ -797,7 +800,7 @@ details.card > .in { padding: 0 16px 16px; display: flex; flex-direction: column
   async function generarPDFHetmo(pres) {
     if (!window.jspdf) { toast('No se pudo cargar el generador de PDF'); return }
     const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'letter', compress: true });
-    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params), T = M.totales(pres.items, PP);
+    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params); PP.factor = M.factorPresupuesto(pres.items, PP); const T = M.totales(pres.items, PP);
     const W = 215.9, H = 279.4, mL = 18, mR = 18;
     const txt = s => String(s).replace(/−/g, '-').replace(/[–—]/g, '-');
     const num = pres.numero ? String(pres.numero) : '—', ver = pres.version || 1;

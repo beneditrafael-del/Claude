@@ -124,6 +124,7 @@
     montajeMl: 17,             // montaje: USD por metro de perímetro, va en Venta 1
     incluirMontaje: 1,         // 1 = el precio incluye montaje como en Hetmo
     recargoHerrajeGU: 1.1466,  // Hetmo valúa GU 14,66% arriba de la lista de almacén
+    recargoUnica: 20,          // % de aumento cuando el presupuesto es de una sola ventana (1 unidad)
     descuento: 0, dtoFijo: 0, dtoAplica: 'todo', dtoCarp: 0, dtoVid: 0, dtoMont: 0, dtoMosq: 0, iva: 21,
   };
 
@@ -451,7 +452,17 @@
       const sin = hetmo(Object.assign({}, item, { secciones: (item.secciones || []).map((x, i) => Object.assign({}, x, { mosq: R[i] && mosqDespiece(R[i]) ? false : x.mosq })) }), P);
       mosq += (carp + vid) - (sin.carpinteria + sin.vidrios); carp = sin.carpinteria; vid = sin.vidrios;
     }
-    return { carpinteria: carp, vidrios: vid, montaje, mosq, unitario: carp + vid + montaje + mosq, hetmo: h };
+    // Recargo de presupuesto (por ejemplo, una sola ventana): sube todo el precio de venta, no el costo.
+    const f = P.factor || 1;
+    carp *= f; vid *= f; mosq *= f; const mont = montaje * f;
+    return { carpinteria: carp, vidrios: vid, montaje: mont, mosq, unitario: carp + vid + mont + mosq, hetmo: h, factor: f };
+  }
+
+  // Factor de precio del presupuesto entero: con una sola ventana (1 unidad en total) se aplica el recargo.
+  function factorPresupuesto(items, P) {
+    P = Object.assign({}, PARAMETROS_BASE, P || {});
+    const uds = (items || []).reduce((s, i) => s + (+i.cantidad || 1), 0);
+    return uds === 1 ? 1 + (P.recargoUnica || 0) / 100 : 1;
   }
 
   const MANO = { izq: 'izquierda', der: 'derecha' };
@@ -493,6 +504,7 @@
   // Cada renglón va "con IVA" (por defecto) o "sin IVA" (item.iva === 'sin'); el IVA se suma solo a lo que va con IVA.
   function totales(items, P) {
     P = Object.assign({}, PARAMETROS_BASE, P || {});
+    if (P.factor == null) P.factor = factorPresupuesto(items, P);
     const nuevo = () => ({ lista: 0, dtoRenglon: 0, dtoRubros: 0, neto: 0, dtoGeneral: 0, total: 0, iva: 0, totalFinal: 0, carpinteria: 0, vidrios: 0, montaje: 0, mosq: 0, unidades: 0 });
     const G = { con: nuevo(), sin: nuevo() };
     const rub = { carpinteria: P.dtoCarp || 0, vidrios: P.dtoVid || 0, montaje: P.dtoMont || 0, mosq: P.dtoMosq || 0 };
@@ -529,6 +541,6 @@
       hayCon: G.con.unidades > 0, haySin: G.sin.unidades > 0 };
   }
 
-  const api = { AJUSTE, lineaCorr, TIPOS, COLORES, VIDRIOS, PARAMETROS_BASE, ART, secciones, hetmo, precio, descripcion, descSeccion, totales, migrar, esExacto };
+  const api = { factorPresupuesto, AJUSTE, lineaCorr, TIPOS, COLORES, VIDRIOS, PARAMETROS_BASE, ART, secciones, hetmo, precio, descripcion, descSeccion, totales, migrar, esExacto };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MotorGH = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -793,6 +793,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
     montajeMl: 17,             // montaje: USD por metro de perímetro, va en Venta 1
     incluirMontaje: 1,         // 1 = el precio incluye montaje como en Hetmo
     recargoHerrajeGU: 1.1466,  // Hetmo valúa GU 14,66% arriba de la lista de almacén
+    recargoUnica: 20,          // % de aumento cuando el presupuesto es de una sola ventana (1 unidad)
     descuento: 0, dtoFijo: 0, dtoAplica: 'todo', dtoCarp: 0, dtoVid: 0, dtoMont: 0, dtoMosq: 0, iva: 21,
   };
 
@@ -1120,7 +1121,17 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       const sin = hetmo(Object.assign({}, item, { secciones: (item.secciones || []).map((x, i) => Object.assign({}, x, { mosq: R[i] && mosqDespiece(R[i]) ? false : x.mosq })) }), P);
       mosq += (carp + vid) - (sin.carpinteria + sin.vidrios); carp = sin.carpinteria; vid = sin.vidrios;
     }
-    return { carpinteria: carp, vidrios: vid, montaje, mosq, unitario: carp + vid + montaje + mosq, hetmo: h };
+    // Recargo de presupuesto (por ejemplo, una sola ventana): sube todo el precio de venta, no el costo.
+    const f = P.factor || 1;
+    carp *= f; vid *= f; mosq *= f; const mont = montaje * f;
+    return { carpinteria: carp, vidrios: vid, montaje: mont, mosq, unitario: carp + vid + mont + mosq, hetmo: h, factor: f };
+  }
+
+  // Factor de precio del presupuesto entero: con una sola ventana (1 unidad en total) se aplica el recargo.
+  function factorPresupuesto(items, P) {
+    P = Object.assign({}, PARAMETROS_BASE, P || {});
+    const uds = (items || []).reduce((s, i) => s + (+i.cantidad || 1), 0);
+    return uds === 1 ? 1 + (P.recargoUnica || 0) / 100 : 1;
   }
 
   const MANO = { izq: 'izquierda', der: 'derecha' };
@@ -1162,6 +1173,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   // Cada renglón va "con IVA" (por defecto) o "sin IVA" (item.iva === 'sin'); el IVA se suma solo a lo que va con IVA.
   function totales(items, P) {
     P = Object.assign({}, PARAMETROS_BASE, P || {});
+    if (P.factor == null) P.factor = factorPresupuesto(items, P);
     const nuevo = () => ({ lista: 0, dtoRenglon: 0, dtoRubros: 0, neto: 0, dtoGeneral: 0, total: 0, iva: 0, totalFinal: 0, carpinteria: 0, vidrios: 0, montaje: 0, mosq: 0, unidades: 0 });
     const G = { con: nuevo(), sin: nuevo() };
     const rub = { carpinteria: P.dtoCarp || 0, vidrios: P.dtoVid || 0, montaje: P.dtoMont || 0, mosq: P.dtoMosq || 0 };
@@ -1198,7 +1210,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       hayCon: G.con.unidades > 0, haySin: G.sin.unidades > 0 };
   }
 
-  const api = { AJUSTE, lineaCorr, TIPOS, COLORES, VIDRIOS, PARAMETROS_BASE, ART, secciones, hetmo, precio, descripcion, descSeccion, totales, migrar, esExacto };
+  const api = { factorPresupuesto, AJUSTE, lineaCorr, TIPOS, COLORES, VIDRIOS, PARAMETROS_BASE, ART, secciones, hetmo, precio, descripcion, descSeccion, totales, migrar, esExacto };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.MotorGH = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -1210,7 +1222,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   const fmt = x => (x || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const f3 = x => (x || 0).toLocaleString('es-AR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
   const KEY = 'gh-cotizador-v2';
-  const PARAM_LABELS = { margen: 'Margen tarifa %', mermaLineal: 'Merma artículos por metro (×)', montajeMl: 'Montaje USD por metro de perímetro', recargoHerrajeGU: 'Recargo herraje GU (×)', iva: 'IVA %' };
+  const PARAM_LABELS = { recargoUnica: 'Recargo una sola ventana %', margen: 'Margen tarifa %', mermaLineal: 'Merma artículos por metro (×)', montajeMl: 'Montaje USD por metro de perímetro', recargoHerrajeGU: 'Recargo herraje GU (×)', iva: 'IVA %' };
   const sec = (tipo, hojas, extra) => Object.assign({ tipo, hojas, mano: 'der', mosq: false, osc: [] }, extra || {});
   const ejemplo = () => ({
     cliente: { nombre: 'Ejemplo · ventanas de prueba Hetmo', dir: '', fecha: new Date().toISOString().slice(0, 10) },
@@ -1226,7 +1238,9 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   let S;
   try { S = JSON.parse(localStorage.getItem(KEY)) || ejemplo() } catch { S = ejemplo() }
   S.items = (S.items || []).map(M.migrar);
-  const P = () => Object.assign({}, M.PARAMETROS_BASE, S.params);
+  const P = () => { const p = Object.assign({}, M.PARAMETROS_BASE, S.params); p.factor = M.factorPresupuesto(S.items, p); return p };
+  // Para la vista previa: el presupuesto como quedaría con la abertura del formulario agregada (o editada).
+  const Pprev = it => { const p = Object.assign({}, M.PARAMETROS_BASE, S.params); p.factor = M.factorPresupuesto(editId ? S.items.map(i => i.id === editId ? it : i) : S.items.concat([it]), p); return p };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch {} };
   let editId = null;
   // Estado del formulario: composición en secciones
@@ -1383,7 +1397,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   function preview() {
     const it = itemForm();
     dibujar(it);
-    const p = M.precio(it, P());
+    const p = M.precio(it, Pprev(it));
     const rows = [['Carpintería', p.carpinteria], ['Vidrios', p.vidrios]];
     if (P().incluirMontaje) rows.push(['Montaje', p.montaje]);
     if (p.mosq) rows.push(['Mosquitero', p.mosq]);
@@ -1421,6 +1435,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
       <span><strong>${conIva ? 'Neto antes de IVA' : 'Total sin IVA'}</strong></span><span class="num"><strong>USD ${fmt(g.total)}</strong></span>
       ${conIva ? `<span>IVA ${PP.iva}%</span><span class="num">USD ${fmt(g.iva)}</span><span><strong>Total con IVA</strong></span><span class="num"><strong>USD ${fmt(g.totalFinal)}</strong></span>` : ''}`;
     $('t-tot').innerHTML = (T.hayCon ? bloque(T.haySin ? 'Con IVA' : 'Presupuesto', T.grupos.con, true) : '') + (T.haySin ? bloque('Sin IVA', T.grupos.sin, false) : '') + `
+      ${PP.factor > 1 ? `<span class="muted">Incluye ${PP.recargoUnica}% por presupuesto de una sola ventana</span><span></span>` : ''}
       <span class="sep"></span>
       <span class="big">A pagar</span><span class="num big">USD ${fmt(T.totalPagar)}</span>
       <span class="muted">Carpintería</span><span class="num muted">USD ${fmt(T.carpinteria)}</span>
@@ -1598,7 +1613,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   async function generarPDF(pres, interno) {
     if (!window.jspdf) { toast('No se pudo cargar el generador de PDF (necesita internet la primera vez)'); return }
     const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
-    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params), T = M.totales(pres.items, PP);
+    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params); PP.factor = M.factorPresupuesto(pres.items, PP); const T = M.totales(pres.items, PP);
     const W = 210, mL = 16, mR = 16, ancho = W - mL - mR; let y = 16;
     const txt = s => String(s).replace(/−/g, '-').replace(/[–—]/g, '-');
     const salto = h => { if (y + h > 282) { doc.addPage(); y = 16 } };
@@ -1736,7 +1751,7 @@ function(t){t.__bidiEngine__=t.prototype.__bidiEngine__=function(t){var r,n,i,a,
   async function generarPDFHetmo(pres) {
     if (!window.jspdf) { toast('No se pudo cargar el generador de PDF'); return }
     const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'letter', compress: true });
-    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params), T = M.totales(pres.items, PP);
+    const PP = Object.assign({}, M.PARAMETROS_BASE, pres.params); PP.factor = M.factorPresupuesto(pres.items, PP); const T = M.totales(pres.items, PP);
     const W = 215.9, H = 279.4, mL = 18, mR = 18;
     const txt = s => String(s).replace(/−/g, '-').replace(/[–—]/g, '-');
     const num = pres.numero ? String(pres.numero) : '—', ver = pres.version || 1;
